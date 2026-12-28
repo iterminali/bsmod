@@ -23,7 +23,7 @@ jobs:
           java-version: "17"
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
       - name: Grant execute permission
         run: chmod +x gradlew
@@ -31,13 +31,13 @@ jobs:
       - name: Build debug APK
         run: ./gradlew assembleDebug
 
-      - name: Upload artifact (临时下载)
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: bsmod-debug
           path: app/build/outputs/apk/debug/*.apk
 
-      - name: Create Release + upload APK (永久直链)
+      - name: Create Release + upload APK
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
