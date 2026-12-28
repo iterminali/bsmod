@@ -36,7 +36,6 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build debug APK
-        working-directory: bsmod
         run: |
           set -euo pipefail
           gradle assembleDebug --no-daemon --stacktrace \
@@ -46,10 +45,11 @@ jobs:
         id: apk
         run: |
           set -euo pipefail
-          APK="$(find bsmod/app/build/outputs/apk/debug \
+          APK="$(find app/build/outputs/apk/debug \
             -maxdepth 1 -type f -name '*.apk' | head -n 1)"
           if [ -z "$APK" ]; then
-            echo "ERROR: APK not found."
+            echo "ERROR: APK not found. Dumping tree:"
+            find . -name '*.apk' -o -name 'build.gradle*' | head -n 40
             exit 1
           fi
           cp "$APK" bsmod-debug.apk
