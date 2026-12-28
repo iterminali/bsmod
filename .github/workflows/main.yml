@@ -35,6 +35,77 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Force-resolve Dobby source (so we can patch it pre-build)
+        run: |
+          set -euo pipefail
+          # Try a lightweight configure pass to populate _deps/dobby-src.
+          # If it already exists from a cached build, this is a no-op fast path.
+          gradle :app:preBuild --no-daemon -q || true
+          # Fallback: if _deps/dobby-src still absent, clone Dobby directly.
+          if ! find app/.cxx app/build -type d -name 'dobby-src' 2>/dev/null | grep -q .; then
+            echo "dobby-src not found via gradle; checking vendored copy..."
+            find . -type d -name 'dobby-src' || true
+          fi
+
+      - name: Patch Dobby arm64 asm (@PAGE/@PAGEOFF -> GNU/ELF :got:)
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, sys, pathlib
+
+          targets = []
+          for root in ('.',):
+              for p in pathlib.Path(root).rglob('*arm64*.asm'):
+                  if 'ClosureTrampolineBridge' in str(p) or 'dobby' in str(p).lower():
+                      targets.append(p)
+
+          if not targets:
+              # Broader search: any asm referencing common_closure_bridge_handler
+              for p in pathlib.Path('.').rglob('*.asm'):
+                  try:
+                      if 'common_closure_bridge_handler' in p.read_text(errors='ignore'):
+                          targets.append(p)
+                  except Exception:
+                      pass
+
+          if not targets:
+              print("ERROR: no Dobby arm64 asm files found to patch", file=sys.stderr)
+              sys.exit(1)
+
+          patched_any = False
+          for p in targets:
+              src = p.read_text()
+              if '@PAGE' not in src and '@PAGEOFF' not in src:
+                  print(f"skip (no @PAGE/@PAGEOFF): {p}")
+                  continue
+              out_lines = []
+              for line in src.splitlines():
+                  if '@PAGEOFF' in line:
+                      # add xN, xM, sym@PAGEOFF  ->  ldr xN, [xM, :got_lo12:sym]
+                      m = re.match(r'^(\s*)add\s+(x\d+)\s*,\s*(x\d+)\s*,\s*(\S+)@PAGEOFF\s*$', line)
+                      if m:
+                          indent, dst, base, sym = m.groups()
+                          line = f'{indent}ldr {dst}, [{base}, :got_lo12:{sym}]'
+                      else:
+                          line = line.replace('@PAGEOFF', ':got_lo12:')
+                  if '@PAGE' in line:
+                      line = line.replace('@PAGE', ':got:')
+                  out_lines.append(line)
+              p.write_text('\n'.join(out_lines) + '\n')
+              print(f"patched: {p}")
+              patched_any = True
+
+          if not patched_any:
+              print("ERROR: found asm files but none needed patching (unexpected)", file=sys.stderr)
+              sys.exit(1)
+          PY
+
+          # Sanity: confirm no @PAGE/@PAGEOFF remain in any dobby arm64 asm
+          if grep -R --include='*.asm' -nE '@PAGE(LOFF)?' . 2>/dev/null; then
+            echo "ERROR: @PAGE/@PAGEOFF still present after patch"
+            exit 1
+          fi
+
       - name: Build debug APK
         run: |
           set -euo pipefail
